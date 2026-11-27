@@ -6,6 +6,7 @@ import me.karven.orderium.listener.DialogListener;
 import me.karven.orderium.obj.PendingDelivery;
 import me.karven.orderium.order.ItemOrder;
 import me.karven.orderium.utils.ConvertUtils;
+import me.karven.orderium.utils.PlayerUtils;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
@@ -21,7 +22,9 @@ public class DeliveryConfirmDialog {
                 ConvertUtils.formatNumber(reward),
                 (_, _) -> {
                     if (!DialogListener.confirm(p, delivery)) return;
-                    order.deliver(p, items, false);
+                    order.deliver(p, items).thenAccept(returnedItems -> {
+                        if (!returnedItems.isEmpty()) PlayerUtils.give(p, returnedItems, true);
+                    });
                 },
                 (_, audience) -> {
                     if (!(audience instanceof final Player player)) return;

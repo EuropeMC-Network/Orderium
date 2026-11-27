@@ -1,6 +1,7 @@
 package me.karven.orderium;
 
 import dev.faststats.bukkit.BukkitContext;
+import me.karven.orderium.api.OrderiumApi;
 import me.karven.orderium.config.Config;
 import me.karven.orderium.data.DataCache;
 import me.karven.orderium.data.VanillaItems;
@@ -18,6 +19,7 @@ import net.milkbowl.vault.economy.Economy;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.RegisteredServiceProvider;
+import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
@@ -65,6 +67,7 @@ public final class Orderium extends JavaPlugin {
             storage = Storage.open(StorageSettings.load(getDataFolder()), getDataFolder());
             orderService = new OrderService(storage);
             loadData();
+            getServer().getServicesManager().register(OrderiumApi.class, orderService, this, ServicePriority.Normal);
         } catch (Exception e) {
             Log.error("Failed to load the storage. Check storage.yml. Orderium cannot work without it", e);
             Bukkit.getPluginManager().disablePlugin(this);

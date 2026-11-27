@@ -1,8 +1,12 @@
 package me.karven.orderium.api;
 
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public interface Order {
     /**
@@ -68,4 +72,13 @@ public interface Order {
      * @param moneyPer amount to set
      */
     void setMoneyPer(double moneyPer);
+
+    /**
+     * Deliver the items this order takes and pay the player, like the deliver menu does.
+     * Must be called on the player's region thread
+     * @param player the player who delivers, who must not own this order
+     * @param items the items to deliver
+     * @return the items this order did not take, which are not given back to the player
+     */
+    CompletableFuture<List<ItemStack>> deliver(Player player, Collection<ItemStack> items);
 }

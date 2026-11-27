@@ -20,8 +20,11 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static me.karven.orderium.Orderium.plugin;
 import static me.karven.orderium.utils.ConvertUtils.formatNumber;
@@ -63,63 +66,55 @@ public final class ItemOrder extends Order {
     }
 
     // Must be called in the player region
-    public void deliver(Player p, Iterable<ItemStack> items, boolean isAsync) {
-        PlayerDeliverOrderEvent.Pre preEvent = new PlayerDeliverOrderEvent.Pre(p, this, isAsync);
-        if (!preEvent.callEvent()) {
-            giveBack(p, items);
-            return;
-        }
-
+    @Override
+    public CompletableFuture<List<ItemStack>> deliver(Player p, Collection<ItemStack> items) {
         final ItemStack comparer = item.getItemStack();
         // Read once, so counting and taking the items can't disagree if the config is reloaded in between
         final boolean shulkerDelivering = Config.config.shulkerDelivering;
         final int offered = countDeliverable(items, comparer, shulkerDelivering);
+        if (offered == 0 || p.getUniqueId().equals(getOwnerUniqueId()) || !new PlayerDeliverOrderEvent.Pre(p, this, false).callEvent()) {
+            return CompletableFuture.completedFuture(new ArrayList<>(items));
+        }
 
-        plugin.getOrderService().deliver(this, offered)
-                .whenComplete((delivery, exception) -> {
-                    if (exception != null) {
-                        giveBack(p, items);
-                        return;
-                    }
+        // A failed delivery took nothing, so every item is handed back
+        final CompletableFuture<OrderService.Delivery> delivered = plugin.getOrderService().deliver(this, offered)
+                .exceptionally(exception -> OrderService.Delivery.NONE);
+        // Kept off the returned future, so a failing side effect can't lose the items handed back
+        delivered.thenAccept(delivery -> {
+            if (delivery.units() == 0) return;
 
-                    final List<ItemStack> returnedItems = takeDelivered(items, comparer, delivery.units(), shulkerDelivering);
-                    if (!returnedItems.isEmpty()) PlayerUtils.give(p, returnedItems, true);
-                    if (delivery.units() == 0) return;
+            final double moneyReceived = delivery.payout();
+            final Config config = Config.config;
+            EconUtils.addMoney(p, moneyReceived);
+            p.sendRichMessage(config.deliver, Placeholder.unparsed("money", formatNumber(moneyReceived)));
+            PlayerUtils.playSound(p, config.deliverSound);
 
-                    final double moneyReceived = delivery.payout();
-                    final Config config = Config.config;
-                    EconUtils.addMoney(p, moneyReceived);
-                    p.sendRichMessage(config.deliver, Placeholder.unparsed("money", formatNumber(moneyReceived)));
-                    PlayerUtils.playSound(p, config.deliverSound);
+            if (config.webhookConfig.deliverOrderOption.enabled) {
+                config.webhookConfig.deliverOrderOption.send(stringPlaceholders(), "<deliverer>", p.getName());
+            }
 
-                    if (config.webhookConfig.deliverOrderOption.enabled) {
-                        config.webhookConfig.deliverOrderOption.send(stringPlaceholders(), "<deliverer>", p.getName());
-                    }
+            final PlayerDeliverOrderEvent.Post postEvent = new PlayerDeliverOrderEvent.Post(p, this, !Bukkit.isPrimaryThread());
 
-                    final PlayerDeliverOrderEvent.Post postEvent = new PlayerDeliverOrderEvent.Post(p, this, !Bukkit.isPrimaryThread());
+            final Player ownerPlayer = Bukkit.getPlayer(getOwnerUniqueId());
+            if (ownerPlayer == null || !ownerPlayer.isOnline()) {
+                reload();
+                postEvent.callEvent();
+                return;
+            }
 
-                    final Player ownerPlayer = Bukkit.getPlayer(getOwnerUniqueId());
-                    if (ownerPlayer == null || !ownerPlayer.isOnline()) {
-                        reload();
-                        postEvent.callEvent();
-                        return;
-                    }
+            final TagResolver[] orderPlaceholders = this.placeholders();
+            final TagResolver[] tagResolvers = Arrays.copyOf(orderPlaceholders, orderPlaceholders.length + 2);
+            tagResolvers[orderPlaceholders.length] = Placeholder.unparsed("deliverer", p.getName());
+            tagResolvers[orderPlaceholders.length + 1] = Placeholder.unparsed("deliver-amount", formatNumber(delivery.units()));
 
-                    final TagResolver[] orderPlaceholders = this.placeholders();
-                    final TagResolver[] tagResolvers = new TagResolver[orderPlaceholders.length + 2];
-                    System.arraycopy(orderPlaceholders, 0, tagResolvers, 0, orderPlaceholders.length);
-                    tagResolvers[orderPlaceholders.length + 1] = Placeholder.unparsed("deliverer", p.getName());
-                    tagResolvers[orderPlaceholders.length + 2] = Placeholder.unparsed("deliver-amount", formatNumber(delivery.units()));
-
-                    ownerPlayer.sendRichMessage(config.receiveDelivery, tagResolvers);
-                    postEvent.callEvent();
-                });
+            ownerPlayer.sendRichMessage(config.receiveDelivery, tagResolvers);
+            postEvent.callEvent();
+        });
+        return delivered.thenApply(delivery -> takeDelivered(items, comparer, delivery.units(), shulkerDelivering));
     }
 
-    private static void giveBack(Player p, Iterable<ItemStack> items) {
-        final List<ItemStack> returnedItems = new ArrayList<>();
-        items.forEach(returnedItems::add);
-        PlayerUtils.give(p, returnedItems, true);
+    public int countDeliverable(Iterable<ItemStack> items) {
+        return countDeliverable(items, item.getItemStack(), Config.config.shulkerDelivering);
     }
 
     @SuppressWarnings("UnstableApiUsage")

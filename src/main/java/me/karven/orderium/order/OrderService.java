@@ -1,5 +1,6 @@
 package me.karven.orderium.order;
 
+import me.karven.orderium.api.OrderiumApi;
 import me.karven.orderium.api.events.OrderRemoveEvent;
 import me.karven.orderium.obj.SortType;
 import me.karven.orderium.storage.Storage;
@@ -7,12 +8,14 @@ import me.karven.orderium.storage.StorageException;
 import me.karven.orderium.storage.repository.OrderRepository;
 import me.karven.orderium.utils.Log;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
-public final class OrderService {
+public final class OrderService implements OrderiumApi {
 
     private final Storage storage;
     private final OrderRepository repository;
@@ -43,6 +46,18 @@ public final class OrderService {
             if (order.getOwnerUniqueId().equals(owner)) ownerOrders.add(order);
         }
         return ownerOrders;
+    }
+
+    @Override
+    public List<me.karven.orderium.api.Order> getOrders(final Player player, final Collection<ItemStack> items) {
+        final List<me.karven.orderium.api.Order> orders = new ArrayList<>();
+        for (final Order order : cache.getSorted(SortType.MOST_MONEY_PER_ITEM)) {
+            if (order.isActive() && !order.getOwnerUniqueId().equals(player.getUniqueId())
+                    && order instanceof ItemOrder itemOrder && itemOrder.countDeliverable(items) > 0) {
+                orders.add(order);
+            }
+        }
+        return orders;
     }
 
     public <O extends Order> CompletableFuture<O> create(final OrderDraft<O> draft) {
